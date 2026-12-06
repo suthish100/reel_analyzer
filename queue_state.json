@@ -1,0 +1,8 @@
+{
+  "status": "paused",
+  "pause_reason": null,
+  "current_reel_url": null,
+  "last_successful_at": "2026-12-06T09:31:04.085767+00:00",
+  "most_recent_error": "Could not access online Reel source: ERROR: [Instagram] DeyWq8RyZGb: Video info extraction failed: HTTP Error 400: Bad Request (caused by <HTTPError 400: Bad Request>)",
+  "updated_at": "2026-12-06T10:19:08.339580+00:00"
+}

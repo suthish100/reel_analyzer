@@ -1,0 +1,20 @@
+# Secrets & Instagram Session Cookies (NEVER COMMIT)
+.secrets.json
+ig_cookies.json
+ig_cookies.txt
+cookies.txt
+*.cookies.json
+*.cookies.txt
+.env
+
+# Python / Virtualenv
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# Local Databases, Logs & Temp Files
+*.db
+*.log
+*.tmp
+rag_index.json

@@ -1,0 +1,16 @@
+{
+  "active_provider": "gemini",
+  "providers": {
+    "gemini": {
+      "id": "gemini",
+      "name": "Google Gemini",
+      "type": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "base_url": null,
+      "supports_video": true,
+      "enabled": true,
+      "last_tested_at": "2026-12-03T12:05:40.646720+00:00",
+      "connection_status": "connected"
+    }
+  }
+}
