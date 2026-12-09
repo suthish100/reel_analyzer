@@ -1978,12 +1978,12 @@ def index_page():
           html = html
             .replace(/^### (.+)$/gm, '<h4 class="text-sm font-bold text-purple-300 mt-3 mb-1">$1</h4>')
             .replace(/^## (.+)$/gm, '<h3 class="text-base font-bold text-white mt-3 mb-1">$1</h3>')
-            .replace(/\*\*(.+?)\*\*/g, '<strong class="text-white font-semibold">$1</strong>')
+            .replace(/\\*\\*(.+?)\\*\\*/g, '<strong class="text-white font-semibold">$1</strong>')
             .replace(/`([^`]+)`/g, '<code class="px-1.5 py-0.5 rounded bg-surface-800 text-cyan-300 font-mono text-xs">$1</code>')
             .replace(/^- (.+)$/gm, '<li class="ml-4 list-disc text-slate-200">$1</li>')
-            .replace(/\[(\d+)\]/g, '<button type="button" data-cite="$1" class="inline-flex items-center px-1.5 py-0.2 mx-0.5 rounded bg-purple-600/35 hover:bg-purple-500/60 text-purple-200 border border-purple-400/40 text-[11px] font-mono font-bold cursor-pointer transition">[$1]</button>')
-            .replace(/\n\n/g, '<br><br>')
-            .replace(/\n/g, '<br>');
+            .replace(/\\[(\\d+)\\]/g, '<button type="button" data-cite="$1" class="inline-flex items-center px-1.5 py-0.2 mx-0.5 rounded bg-purple-600/35 hover:bg-purple-500/60 text-purple-200 border border-purple-400/40 text-[11px] font-mono font-bold cursor-pointer transition">[$1]</button>')
+            .replace(/\\n\\n/g, '<br><br>')
+            .replace(/\\n/g, '<br>');
           return html;
         };
 
