@@ -1241,7 +1241,7 @@ def index_page():
                   {{ catalogOverviewLoading ? 'Thinking...' : 'Ask AI' }}
                 </button>
               </div>
-              <select v-model="activeAnalysisFilter" @change="fetchReels" class="bg-surface-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-300">
+              <select v-model="activeAnalysisFilter" @change="onAnalysisStatusChange" class="bg-surface-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-300">
                 <option value="All">All Analysis Statuses</option>
                 <option value="completed">Completed</option>
                 <option value="pending">Pending</option>
@@ -1309,10 +1309,11 @@ def index_page():
                 <span v-if="activeSubcategory !== 'All'" class="px-2 py-0.5 rounded bg-slate-800 text-slate-200">Sub: {{ activeSubcategory }}</span>
                 <span v-if="activeCluster" class="px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30">Cluster: {{ activeCluster }}</span>
                 <span v-if="activeAnalysisFilter !== 'All'" class="px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">Status: {{ activeAnalysisFilter }}</span>
+                <span v-if="activeErrorCategory !== 'All'" class="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/30">Error: {{ activeErrorCategory }}</span>
                 <span v-if="catalogSearch.trim()" class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">Search: "{{ catalogSearch }}"</span>
               </div>
               <button 
-                v-if="activeCategory !== 'All' || activeSubcategory !== 'All' || activeCluster || activeLibrary || activeAnalysisFilter !== 'All' || catalogSearch.trim()"
+                v-if="activeCategory !== 'All' || activeSubcategory !== 'All' || activeCluster || activeLibrary || activeAnalysisFilter !== 'All' || activeErrorCategory !== 'All' || catalogSearch.trim()"
                 @click="resetCatalogFilters" 
                 class="text-xs font-semibold text-cyan-400 hover:underline"
               >
@@ -1358,7 +1359,15 @@ def index_page():
           <!-- CATALOG REELS GRID -->
           <div v-if="loading" class="flex flex-col items-center justify-center py-24 gap-3 text-slate-400">
             <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-brand-500"></div>
-            <p class="text-sm">Loading reels from metadata.json...</p>
+            <p class="text-sm">Loading reels from knowledge base...</p>
+          </div>
+
+          <div v-else-if="reels.length === 0" class="bg-surface-900 border border-slate-800 rounded-2xl p-10 text-center space-y-3">
+            <div class="text-sm font-semibold text-white">No reels match the current filters</div>
+            <p class="text-xs text-slate-400">Try clearing conflicting category, cluster, or status filters.</p>
+            <button @click="resetCatalogFilters" class="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-500 text-white text-xs font-semibold transition">
+              Reset All Filters
+            </button>
           </div>
 
           <div v-else class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -2096,9 +2105,19 @@ def index_page():
           nextTick(() => { lucide.createIcons(); });
         };
 
+        const onAnalysisStatusChange = () => {
+          if (activeAnalysisFilter.value !== 'unanalyzable') {
+            activeErrorCategory.value = 'All';
+          }
+          fetchReels();
+        };
+
         const selectCategory = (cat) => {
           activeCategory.value = cat;
           activeSubcategory.value = 'All';
+          activeCluster.value = null;
+          activeLibrary.value = null;
+          activeErrorCategory.value = 'All';
           fetchReels();
         };
 
@@ -2108,11 +2127,23 @@ def index_page():
         };
 
         const selectCluster = (cluster) => {
+          activeView.value = 'catalog';
+          activeCategory.value = 'All';
+          activeSubcategory.value = 'All';
+          activeLibrary.value = null;
+          activeAnalysisFilter.value = 'All';
+          activeErrorCategory.value = 'All';
           activeCluster.value = cluster;
           fetchReels();
         };
 
         const selectLibrary = (libName) => {
+          activeView.value = 'catalog';
+          activeCategory.value = 'All';
+          activeSubcategory.value = 'All';
+          activeCluster.value = null;
+          activeAnalysisFilter.value = 'All';
+          activeErrorCategory.value = 'All';
           activeLibrary.value = libName;
           fetchReels();
         };
@@ -2328,7 +2359,7 @@ def index_page():
           providerModalOpen, providersConfig, providerForm,
           analysisModalOpen, activeAnalysisReel,
           libraryModalOpen, newLibraryName, toastMessage,
-          debounceCatalogSearch, askCatalogOverview, handleReelCardClick, toggleLibraryMenu, controlAnalysis, reanalyzeSingle, reanalyzeAll,
+          debounceCatalogSearch, onAnalysisStatusChange, askCatalogOverview, handleReelCardClick, toggleLibraryMenu, controlAnalysis, reanalyzeSingle, reanalyzeAll,
           openProviderModal, saveProvider, activateProvider, toggleProviderEnabled, testProvider,
           openAnalysisModal, selectCategory, selectSubcategory, selectCluster, selectLibrary, resetCatalogFilters, filterUnanalyzable, filterByErrorCategory,
           runKnowledgeSearch, askFollowUp, clearRagThread, selectRagSources, navigateToReelInCatalog, handleCitationClick, renderRagAnswer, setAndRunQuery,
