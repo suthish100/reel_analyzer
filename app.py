@@ -1065,6 +1065,12 @@ def index_page():
                 <span class="px-2.5 py-1 rounded-lg bg-purple-500/15 text-purple-200 border border-purple-500/30">
                   {{ ragStatus.vector_ready ? ('Hybrid Vector (' + ragStatus.embedded_reels + ') + BM25') : 'BM25 Lexical RAG' }}
                 </span>
+                <span v-if="ragStatus.knowledge_base_file" class="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 border border-slate-700 font-mono text-[10px]">
+                  KB: {{ ragStatus.knowledge_base_file }}
+                </span>
+                <span v-if="ragStatus.research_model" class="px-2.5 py-1 rounded-lg bg-indigo-500/15 text-indigo-200 border border-indigo-500/30 font-mono text-[10px]">
+                  Model: {{ ragStatus.research_model }}
+                </span>
                 <button
                   @click="syncRagEmbeddings"
                   :disabled="ragSyncing"
@@ -1220,10 +1226,20 @@ def index_page():
                 <input 
                   v-model="catalogSearch"
                   @input="debounceCatalogSearch"
+                  @keyup.enter="askCatalogOverview"
                   type="text"
-                  placeholder="Filter by keyword, creator, tool, or video analysis..."
-                  class="w-full bg-surface-900 border border-slate-800 rounded-xl pl-10 pr-4 py-2 text-xs text-slate-200 placeholder-slate-400 focus:outline-none focus:border-brand-500"
+                  placeholder="Ask or search e.g. 'which tool used for ai video editing' (Press Enter for AI Answer)..."
+                  class="w-full bg-surface-900 border border-slate-800 rounded-xl pl-10 pr-24 py-2 text-xs text-slate-200 placeholder-slate-400 focus:outline-none focus:border-brand-500"
                 />
+                <button
+                  v-if="catalogSearch.trim()"
+                  @click="askCatalogOverview"
+                  :disabled="catalogOverviewLoading"
+                  class="absolute right-1.5 top-1 bg-purple-600 hover:bg-purple-500 text-white text-[11px] font-semibold px-2.5 py-1 rounded-lg transition disabled:opacity-50"
+                  title="Get Google-style AI Answer from Knowledge Base"
+                >
+                  {{ catalogOverviewLoading ? 'Thinking...' : 'Ask AI' }}
+                </button>
               </div>
               <select v-model="activeAnalysisFilter" @change="fetchReels" class="bg-surface-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-300">
                 <option value="All">All Analysis Statuses</option>
@@ -1305,6 +1321,40 @@ def index_page():
             </div>
           </div>
 
+          <!-- GOOGLE-STYLE AI OVERVIEW IN TOP SEARCH BAR -->
+          <div v-if="catalogOverviewLoading" class="bg-purple-950/30 border border-purple-700/40 rounded-2xl p-4 flex items-center gap-3 text-xs text-purple-200">
+            <div class="animate-spin rounded-full h-4 w-4 border-b-2 border-purple-400"></div>
+            <span>Researching your Knowledge Base for "{{ catalogSearch }}"...</span>
+          </div>
+          <div v-else-if="catalogOverview" class="bg-gradient-to-r from-purple-950/50 via-surface-900 to-indigo-950/50 border border-purple-600/40 rounded-2xl p-5 space-y-3 shadow-lg">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 text-xs font-bold text-purple-300 uppercase tracking-wider">
+                <i data-lucide="sparkles" class="w-4 h-4"></i>
+                AI Knowledge Overview • {{ catalogOverview.sources.length }} Source(s)
+              </div>
+              <div class="flex items-center gap-3 text-[11px]">
+                <span class="font-mono text-slate-400">{{ catalogOverview.model_used || catalogOverview.retrieval_mode }}</span>
+                <button @click="catalogOverview = null" class="text-slate-400 hover:text-white">✕</button>
+              </div>
+            </div>
+            <div
+              @click="handleCitationClick($event, catalogOverview.sources)"
+              class="text-sm text-slate-200 leading-relaxed space-y-2"
+              v-html="renderRagAnswer(catalogOverview.answer)"
+            ></div>
+            <div v-if="catalogOverview.sources.length > 0" class="flex flex-wrap gap-2 pt-2 border-t border-purple-800/40">
+              <button
+                v-for="src in catalogOverview.sources"
+                :key="src.url"
+                @click="openAnalysisModal(src)"
+                class="text-[11px] px-2.5 py-1 rounded-lg bg-surface-800 hover:bg-surface-700 border border-slate-700 text-slate-200 flex items-center gap-1.5 transition"
+              >
+                <span class="font-mono font-bold text-purple-300">[{{ src.citation_index }}]</span>
+                <span>@{{ src.uploader }}</span>
+              </button>
+            </div>
+          </div>
+
           <!-- CATALOG REELS GRID -->
           <div v-if="loading" class="flex flex-col items-center justify-center py-24 gap-3 text-slate-400">
             <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-brand-500"></div>
@@ -1315,7 +1365,8 @@ def index_page():
             <div 
               v-for="reel in reels" 
               :key="reel.url"
-              class="bg-surface-900 border border-slate-800 rounded-2xl p-4.5 flex flex-col justify-between hover:border-slate-700 transition shadow-sm hover:shadow-md relative"
+              @click="handleReelCardClick(reel)"
+              class="bg-surface-900 border border-slate-800 rounded-2xl p-4.5 flex flex-col justify-between hover:border-slate-700 transition shadow-sm hover:shadow-md relative cursor-pointer"
             >
               <div>
                 <div class="flex items-center justify-between gap-2 mb-2">
@@ -1323,10 +1374,11 @@ def index_page():
                     <input 
                       type="checkbox" 
                       :checked="selectedUrls.includes(reel.url)" 
+                      @click.stop
                       @change="toggleSelectReel(reel.url)"
                       class="w-3.5 h-3.5 rounded border-slate-700 bg-surface-800 text-brand-600 cursor-pointer"
                     />
-                    <a :href="'https://instagram.com/' + (reel.uploader || 'instagram')" target="_blank" class="text-xs font-semibold text-brand-400 hover:underline truncate">
+                    <a :href="'https://instagram.com/' + (reel.uploader || 'instagram')" target="_blank" @click.stop class="text-xs font-semibold text-brand-400 hover:underline truncate">
                       @{{ reel.uploader || reel.original_creator || 'unknown' }}
                     </a>
                   </div>
@@ -1373,12 +1425,12 @@ def index_page():
                   {{ reel.takeaway || 'Curated video guide & insights' }}
                 </p>
 
-                <div class="text-xs text-slate-400 mb-3 line-clamp-3 hover:line-clamp-none transition">
+                <div class="text-xs text-slate-400 mb-3 transition" :class="expandedReelUrls.includes(reel.url) ? '' : 'line-clamp-3'">
                   {{ reel.caption }}
                 </div>
               </div>
 
-              <div class="pt-3 border-t border-slate-800/80 flex items-center justify-between gap-2">
+              <div class="pt-3 border-t border-slate-800/80 flex items-center justify-between gap-2" @click.stop>
                 <div class="flex items-center gap-2">
                   <a :href="reel.url" target="_blank" class="text-xs font-medium text-pink-400 hover:text-pink-300 flex items-center gap-1 transition">
                     <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
@@ -1422,16 +1474,16 @@ def index_page():
                     <span>Ask AI</span>
                   </button>
 
-                  <div class="relative group">
-                    <button class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition" title="Save to Library">
+                  <div class="relative">
+                    <button @click.stop="toggleLibraryMenu(reel.url)" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition" title="Save to Library">
                       <i data-lucide="folder-plus" class="w-3.5 h-3.5"></i>
                     </button>
-                    <div class="absolute right-0 bottom-full mb-1 w-48 bg-surface-900 border border-slate-700 rounded-xl shadow-xl p-1.5 hidden group-hover:block z-30">
+                    <div v-if="openLibraryMenuUrl === reel.url" class="absolute right-0 bottom-full mb-1 w-48 bg-surface-900 border border-slate-700 rounded-xl shadow-xl p-1.5 z-30">
                       <div class="text-[10px] uppercase font-bold text-slate-400 px-2 py-1">Save to Library</div>
                       <button 
                         v-for="lib in libraries" 
                         :key="lib.name"
-                        @click="toggleReelInLibrary(lib.name, reel.url)"
+                        @click.stop="toggleReelInLibrary(lib.name, reel.url)"
                         class="w-full text-left text-xs px-2 py-1.5 rounded-lg hover:bg-slate-800 flex items-center justify-between transition"
                       >
                         <span class="truncate">{{ lib.name }}</span>
@@ -1674,6 +1726,10 @@ def index_page():
         const activeErrorCategory = ref('All');
         const showErrorBreakdown = ref(true);
         const catalogSearch = ref('');
+        const catalogOverview = ref(null);
+        const catalogOverviewLoading = ref(false);
+        const expandedReelUrls = ref([]);
+        const openLibraryMenuUrl = ref(null);
 
         const knowledgeQuery = ref('');
         const followUpQuery = ref('');
@@ -1992,6 +2048,54 @@ def index_page():
           runKnowledgeSearch(q);
         };
 
+        const askCatalogOverview = async () => {
+          const q = catalogSearch.value.trim();
+          if (!q) {
+            catalogOverview.value = null;
+            return;
+          }
+          catalogOverviewLoading.value = true;
+          try {
+            const res = await fetch('/api/rag/ask', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                query: q,
+                category: activeCategory.value === 'All' ? null : activeCategory.value,
+                top_k: 8,
+              })
+            });
+            const data = await res.json();
+            if (res.ok) {
+              catalogOverview.value = data;
+              if (data.sources && data.sources.length > 0 && reels.value.length === 0) {
+                reels.value = data.sources;
+              }
+            } else {
+              showToast(data.detail || 'AI Overview failed');
+            }
+          } finally {
+            catalogOverviewLoading.value = false;
+            nextTick(() => { lucide.createIcons(); });
+          }
+        };
+
+        const handleReelCardClick = (reel) => {
+          openLibraryMenuUrl.value = null;
+          if (reel && reel.video_analysis) {
+            openAnalysisModal(reel);
+            return;
+          }
+          const idx = expandedReelUrls.value.indexOf(reel.url);
+          if (idx >= 0) expandedReelUrls.value.splice(idx, 1);
+          else expandedReelUrls.value.push(reel.url);
+        };
+
+        const toggleLibraryMenu = (url) => {
+          openLibraryMenuUrl.value = (openLibraryMenuUrl.value === url) ? null : url;
+          nextTick(() => { lucide.createIcons(); });
+        };
+
         const selectCategory = (cat) => {
           activeCategory.value = cat;
           activeSubcategory.value = 'All';
@@ -2021,6 +2125,7 @@ def index_page():
           activeAnalysisFilter.value = 'All';
           activeErrorCategory.value = 'All';
           catalogSearch.value = '';
+          catalogOverview.value = null;
           fetchReels();
         };
 
@@ -2215,7 +2320,7 @@ def index_page():
         return {
           stats, taxonomy, libraries, reels, loading, analysisStatus,
           activeView, activeCategory, activeSubcategory, activeCluster, activeLibrary,
-          activeAnalysisFilter, activeErrorCategory, showErrorBreakdown, catalogSearch, subcategoriesForActiveCat,
+          activeAnalysisFilter, activeErrorCategory, showErrorBreakdown, catalogSearch, catalogOverview, catalogOverviewLoading, expandedReelUrls, openLibraryMenuUrl, subcategoriesForActiveCat,
           knowledgeQuery, followUpQuery, lastRunQuery, knowledgeResults, knowledgeLoading, suggestedQueries,
           ragStatus, ragSyncing, ragCategoryScope, ragThread,
           selectedUrls, synthesizeModalOpen, synthesizing, synthesizedText,
@@ -2223,7 +2328,7 @@ def index_page():
           providerModalOpen, providersConfig, providerForm,
           analysisModalOpen, activeAnalysisReel,
           libraryModalOpen, newLibraryName, toastMessage,
-          debounceCatalogSearch, controlAnalysis, reanalyzeSingle, reanalyzeAll,
+          debounceCatalogSearch, askCatalogOverview, handleReelCardClick, toggleLibraryMenu, controlAnalysis, reanalyzeSingle, reanalyzeAll,
           openProviderModal, saveProvider, activateProvider, toggleProviderEnabled, testProvider,
           openAnalysisModal, selectCategory, selectSubcategory, selectCluster, selectLibrary, resetCatalogFilters, filterUnanalyzable, filterByErrorCategory,
           runKnowledgeSearch, askFollowUp, clearRagThread, selectRagSources, navigateToReelInCatalog, handleCitationClick, renderRagAnswer, setAndRunQuery,

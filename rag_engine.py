@@ -22,6 +22,16 @@ import storage
 from ai_providers import ProviderError, get_provider_instance
 
 RAG_INDEX_PATH = storage.BASE_DIR / "rag_index.json"
+KNOWLEDGE_BASE_PATH = storage.BASE_DIR / "knowledge_base.json"
+
+# Latest Gemini models tried in order for Research & Knowledge synthesis
+RESEARCH_GEMINI_MODELS = (
+    "gemini-4-hydrogen",
+    "gemini-3.8-flash",
+    "gemini-3.7-flash",
+    "gemini-3.5-flash",
+    "gemini-3.5-flash-lite",
+)
 
 STOP_WORDS = {
     "a", "an", "and", "are", "as", "at", "be", "by", "can", "do", "does", "for",
@@ -191,6 +201,79 @@ def _cosine_similarity(a: List[float], b: List[float]) -> float:
     return dot / (na * nb)
 
 
+def build_unified_knowledge_base() -> Dict[str, Any]:
+    """
+    Consolidates every analyzed reel's metadata and full 8-section video_analysis
+    into one unified Knowledge Base data holder (knowledge_base.json locally, and
+    reelvault_kv['knowledge_base'] when Turso is enabled).
+    """
+    from datetime import datetime, timezone
+
+    db = storage.load_metadata()
+    docs: List[Dict[str, Any]] = []
+    for url, rec in db.items():
+        if not is_reel_analyzed(rec):
+            continue
+        clean = storage.ensure_analysis_defaults(rec)
+        doc_text, sections = build_reel_document(clean)
+        docs.append({
+            "url": url,
+            "shortcode": clean.get("shortcode") or "",
+            "uploader": clean.get("uploader") or "Unknown",
+            "category": clean.get("category") or "Uncategorized",
+            "subcategory": clean.get("subcategory") or "General",
+            "topic_cluster": clean.get("topic_cluster"),
+            "tags": clean.get("tags") or [],
+            "saved_date": clean.get("saved_date") or "",
+            "takeaway": clean.get("takeaway") or "",
+            "caption": clean.get("caption") or "",
+            "multimodal_summary": clean.get("multimodal_summary") or "",
+            "video_analysis": clean.get("video_analysis") or {},
+            "sections": sections,
+            "indexed_text": doc_text,
+            "content_hash": _content_hash(doc_text),
+        })
+
+    kb = {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "total_analyzed_reels": len(docs),
+        "reels": docs,
+    }
+    if storage.is_turso_enabled():
+        storage._turso_set_kv("knowledge_base", kb)
+    else:
+        tmp = KNOWLEDGE_BASE_PATH.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(kb, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(KNOWLEDGE_BASE_PATH)
+    return kb
+
+
+def load_unified_knowledge_base(auto_refresh: bool = True) -> Dict[str, Any]:
+    """
+    Loads the unified Knowledge Base data holder, automatically rebuilding it
+    if missing or if new analyzed reels were added to metadata.
+    """
+    db = storage.load_metadata()
+    expected_count = sum(1 for r in db.values() if is_reel_analyzed(r))
+
+    kb: Optional[Dict[str, Any]] = None
+    if storage.is_turso_enabled():
+        kb = storage._turso_get_kv("knowledge_base", None)
+    elif KNOWLEDGE_BASE_PATH.exists():
+        try:
+            kb = json.loads(KNOWLEDGE_BASE_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            kb = None
+
+    if not isinstance(kb, dict) or not isinstance(kb.get("reels"), list):
+        return build_unified_knowledge_base()
+
+    if auto_refresh and len(kb["reels"]) != expected_count:
+        return build_unified_knowledge_base()
+
+    return kb
+
+
 def get_rag_status() -> Dict[str, Any]:
     db = storage.load_metadata()
     analyzed = [r for r in db.values() if is_reel_analyzed(r)]
@@ -212,6 +295,8 @@ def get_rag_status() -> Dict[str, Any]:
         "embedding_model": idx.get("model"),
         "vector_ready": embedded_current > 0,
         "has_gemini_key": bool(storage.get_provider_api_key("gemini")),
+        "knowledge_base_file": "Turso:reelvault_kv[knowledge_base]" if storage.is_turso_enabled() else str(KNOWLEDGE_BASE_PATH.name),
+        "research_model": RESEARCH_GEMINI_MODELS[0],
     }
 
 
@@ -340,20 +425,19 @@ def retrieve_relevant_reels(
     Retrieves the top_k most relevant analyzed reels using hybrid BM25 + vector
     similarity (when embeddings are available). Returns (results, retrieval_mode, total_indexed).
     """
-    db = storage.load_metadata()
+    kb = load_unified_knowledge_base(auto_refresh=True)
     candidates: List[Dict[str, Any]] = []
-    for rec in db.values():
-        if not is_reel_analyzed(rec):
+    for doc in kb.get("reels", []):
+        if category and category != "All" and doc.get("category") != category:
             continue
-        if category and category != "All" and rec.get("category") != category:
-            continue
-        doc_text, sections = build_reel_document(rec)
+        doc_text = doc.get("indexed_text") or ""
+        sections = doc.get("sections") or {}
         candidates.append({
-            "record": storage.ensure_analysis_defaults(rec),
+            "record": doc,
             "doc_text": doc_text,
             "sections": sections,
             "tokens": _tokenize(doc_text),
-            "hash": _content_hash(doc_text),
+            "hash": doc.get("content_hash") or _content_hash(doc_text),
         })
 
     total_indexed = len(candidates)
@@ -523,6 +607,30 @@ def _extractive_fallback_answer(query: str, retrieved: List[Dict[str, Any]], rea
     return "\n".join(lines)
 
 
+def _generate_research_answer(prompt: str) -> Tuple[str, str]:
+    """
+    Generates a grounded Research & Knowledge answer using the latest available
+    Gemini model (falling back cleanly on 503/429/404), or the active provider.
+    """
+    client = _get_gemini_client()
+    if client is not None:
+        last_exc: Optional[Exception] = None
+        for model_name in RESEARCH_GEMINI_MODELS:
+            try:
+                resp = client.models.generate_content(model=model_name, contents=prompt)
+                text = (resp.text or "").strip()
+                if text:
+                    return text, f"gemini:{model_name}"
+            except Exception as exc:
+                last_exc = exc
+                continue
+        if last_exc is not None:
+            raise last_exc
+
+    provider = get_provider_instance()
+    return provider.generate_text(prompt), f"{provider.provider_id}:{provider.model}"
+
+
 def ask_knowledge_base(
     query: str,
     top_k: int = 8,
@@ -573,10 +681,8 @@ def ask_knowledge_base(
 
     model_used = None
     try:
-        provider = get_provider_instance()
-        model_used = f"{provider.provider_id}:{provider.model}"
         prompt = _build_perplexity_prompt(query, retrieved, chat_history=chat_history)
-        answer = provider.generate_text(prompt)
+        answer, model_used = _generate_research_answer(prompt)
     except (ProviderError, Exception) as exc:
         answer = _extractive_fallback_answer(query, retrieved, str(exc))
 

@@ -510,11 +510,14 @@ class TestErrorClassifierAndRAG(unittest.TestCase):
 
         import rag_engine
         self.orig_rag_path = rag_engine.RAG_INDEX_PATH
+        self.orig_kb_path = rag_engine.KNOWLEDGE_BASE_PATH
         rag_engine.RAG_INDEX_PATH = self.base / "rag_index.json"
+        rag_engine.KNOWLEDGE_BASE_PATH = self.base / "knowledge_base.json"
 
     def tearDown(self):
         import rag_engine
         rag_engine.RAG_INDEX_PATH = self.orig_rag_path
+        rag_engine.KNOWLEDGE_BASE_PATH = self.orig_kb_path
         (
             storage.METADATA_PATH,
             storage.LIBRARIES_PATH,
@@ -628,7 +631,8 @@ class TestErrorClassifierAndRAG(unittest.TestCase):
                 return "To build AI agents, use **LangGraph** and **MCP** servers [1]."
 
         fake = FakeRagProvider()
-        with patch("rag_engine.get_provider_instance", return_value=fake):
+        with patch("rag_engine._get_gemini_client", return_value=None), \
+             patch("rag_engine.get_provider_instance", return_value=fake):
             res = rag_engine.ask_knowledge_base("How do I build AI agents with LangGraph?")
 
         self.assertEqual(res["status"], "success")
